@@ -20,7 +20,7 @@ install the hive-nft-to-721t skill from https://github.com/LiamVisionary/hivemin
 
 ### hive-copy-trading
 
-Configure, fund, monitor, publish verified performance, pause, or cancel always-on HivemindOS Base copy trading executed and paid directly by a user-owned Bankr wallet.
+Watch, fund, change, publish verified performance of, pause, or cancel always-on HivemindOS Base copy trading that already runs on a user-owned Bankr wallet, and send a new copy to where it starts, on a HivemindOS wallet.
 
 ```text
 install the hive-copy-trading skill from https://github.com/LiamVisionary/hivemindos-bankr-skills/tree/main/hive-copy-trading

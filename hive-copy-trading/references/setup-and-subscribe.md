@@ -1,84 +1,38 @@
-# Set up and activate a monitor
+# New copies, and what a running one costs
 
-Complete this workflow in order. A new monitor may activate live immediately; never force the user to wait for a paper signal.
+## New copies start on a HivemindOS wallet
 
-## 1. Read hosted availability and commercial policy
+A new copy trades from its own wallet, which HivemindOS makes for the signed-in account. Send the user to https://hivemindos.app/copytrader, or to **Copy trading** in the HivemindOS app, and say what they need: a HivemindOS account, and Base USDC in the new wallet before a Live copy can trade. The app makes the wallet for a one-time price from the account's credits and shows that price first. Paper needs no money in the wallet.
+
+`POST /v1/monitors` with a `bankrConnection` answers 409 with `code: copy_bankr_wallet_closed`, for a pasted key and for a wallet made at Bankr alike. Show its sentence as written. Do not ask for a Bankr key, do not create a Bankr wallet for a copy, and do not retry.
+
+Copies already running on a Bankr wallet are not affected: they watch, buy, sell and pay as before, and are managed as below. To move one, start the new copy first, then stop or cancel the old one when the user says so; canceling erases the hosted Bankr key, and coins the copy still holds stay in the Bankr wallet, so ask whether to sell them first.
+
+## Read hosted availability and commercial policy
 
 ```bash
 curl -fsS https://hivemindos-copy-trading-gateway.hivemindos.workers.dev/health
 curl -fsS https://hivemindos-copy-trading-gateway.hivemindos.workers.dev/v1/pricing
 ```
 
-Stop if health is not configured or pricing does not report `pricingAuthority: server` and `clientOverridesAccepted: false`. Record the exact policy version, usage minimum, period, percentage, cap status, minimum copied trade, Base network, USDC asset, and official recipient. Do not reconstruct them from this file.
+Stop if health is not configured or pricing does not report `pricingAuthority: server` and `clientOverridesAccepted: false`. Record the exact policy version, usage minimum, when it is first charged (`usageMinimumFrom`), what Paper costs (`paperUsageMinimumUsd`), period, profit share, cap status, minimum copied trade, Base network, USDC asset, and official recipient. Do not reconstruct them from this file.
 
-The current model (fee policy `2026-10-21-bankr-profit-share-trade-fee-v5`) is a $1 monitoring minimum per rolling 30-day active period, 0.45% of each verified live copied trade (buys and sales alike), and up to 10% of each new realized profit. The minimum is not fee credit: it pays for monitoring the period. The swap route's own fee is separate from the 0.45%; read it from the pricing response. When a verified live sale locks in profit above the monitor's best result so far, a share of that new profit is owed: it starts at 10%, and the account saves +2% once it has copied $1,000 in 30 days and +4% from $10,000, plus staker savings of +1% at Honeybee, +2% at Bumblebee and +3% from Mason Bee; the lowest rate is 5%. Describe these to users as savings, not reductions. At 10%, a monitor that has realized $50 of profit owes $5 in all, and owes nothing more until it passes $50. Read the current scale from `GET /v1/pricing`. Losing sales pay no profit share, and failed and skipped trades cost $0. A monitor keeps the terms it started on: one started from 2026-10-04 to 2026-10-20 pays the profit share alone and nothing on a trade's size, and one started before 2026-10-04 pays an uncapped 0.5% of each verified copied trade. There is no card subscription, x402 payment, or separate payer wallet; the Bankr execution wallet pays directly.
+Paper is free: up to 6 Paper monitors at a time for one owner (`maximumPaperCopies`). A Live monitor on the user's own Bankr wallet (fee policy `2026-10-04-bankr-profit-share-v4`) pays $1 for each rolling 30 days, the first out of its first verified sale, and up to 10% of each new realized profit. Nothing is paid up front, and a trade pays nothing on its size. The $1 is not fee credit: it pays for watching the trader. The 0.45% of each trade in the pricing response (`feePercent`) is for a copy on a HivemindOS Copy wallet; do not quote it here. When a verified live sale locks in profit above the monitor's best result so far, a share of that new profit is owed: it starts at 10%, and the account saves +2% once it has copied $1,000 in 30 days and +4% from $10,000, plus staker savings of +1% at Honeybee, +2% at Bumblebee and +3% from Mason Bee; the lowest rate is 5%. Describe these to users as savings, not reductions. At 10%, a monitor that has realized $50 of profit owes $5 in all, and owes nothing more until it passes $50. Read the current scale from `GET /v1/pricing`. Losing sales pay no profit share, and failed and skipped trades cost $0. A monitor keeps the rates it started on: one started before 2026-10-04 pays an uncapped 0.5% of each verified copied trade. There is no card subscription, x402 payment, or separate payer wallet; the Bankr execution wallet pays directly.
 
-## 2. Connect and fund the Bankr wallet safely
+## Keep a running Bankr wallet able to trade
 
-Use an existing Bankr wallet or create one at `https://bankr.bot/api`. Bankr embedded wallet keys are non-exportable; never request or promise a recovery phrase.
+- Its dedicated key must stay valid at Bankr, with Wallet API on, read-only off, spend limits above the copy's own, and the pricing response's official fee recipient as an allowed EVM transfer recipient. Bankr returns swap output to the execution wallet; the allowlist only lets the Base USDC usage and fee transfers through.
+- Fund the wallet with the Base USDC the copies may spend. Bankr sponsors Base gas, so no ETH is needed.
+- Bankr embedded wallet keys are non-exportable; never request or promise a recovery phrase.
 
-Create a dedicated `bk_usr` key with:
-
-- Wallet API enabled
-- read-only off
-- agent, LLM, and token-launch APIs off when Bankr exposes those toggles
-- conservative per-transaction and daily Bankr spend limits
-- the pricing response's official fee recipient as the only allowed EVM transfer recipient
-
-The recipient allowlist does not redirect swaps: Bankr returns swap output to the execution wallet. It permits only the separate Base USDC usage and excess-fee transfers.
-
-In HivemindOS, choose an existing Shared Hive Env variable. Continue resolves and verifies it server-side without rewriting it. The pencil opens manual entry; Save is only for a new value and writes through `hive-env-add` after verification. For direct integrations, send the key only over HTTPS to `POST /v1/bankr/verify`. Verification checks EVM identity, a non-broadcast `personal_sign` capability proof, and the exact Base USDC balance. Never paste the key into chat, logs, screenshots, or a checked-in file.
-
-Inside Bankr, add the key in Settings → Env Vars as `HIVEMIND_COPY_TRADING_WALLET_KEY`; do not paste it into chat. The packaged helper reads the value only inside `execute_cli`.
-
-Fund the Bankr wallet with at least $1 Base USDC for activation plus the intended copy-trading budget. Bankr sponsors Base gas, so this flow does not require a separate ETH gas step. If `GET /health` reports `partnerProvisioningConfigured: true`, `{ "kind": "provisioned" }` can create a restricted wallet automatically; otherwise Bankr's self-serve wallet creation must remain usable.
-
-## 3. Show terms and activate live
-
-Generate one stable idempotency key and reuse it if the request times out. Obtain both exact acknowledgements before sending this body:
-
-```json
-{
-  "activationIdempotencyKey": "ctstart_11111111-1111-4111-8111-111111111111",
-  "targetWallet": "0xTARGET_ON_BASE",
-  "bankrConnection": {
-    "kind": "existing",
-    "apiKey": "<dedicated-bk_usr-key>"
-  },
-  "mode": "live",
-  "riskAcknowledgement": "I understand copy trading can lose money",
-  "feeAcknowledgement": "I authorize HivemindOS to charge the published $1 monitoring minimum every 30 days, 0.45% of each verified live copied trade, and up to 10% of each new realized profit on verified live copied trades",
-  "maxTradeUsd": 5,
-  "maxDailyUsd": 25,
-  "scalePercent": 20,
-  "maxSlippageBps": 100
-}
-```
-
-POST it as ordinary HTTPS JSON to:
-
-```text
-https://hivemindos-copy-trading-gateway.hivemindos.workers.dev/v1/monitors
-```
-
-Inside Bankr, prefer the credential-safe helper:
-
-```bash
-node scripts/monitor-client.mjs start --target 0xTARGET_ON_BASE --max-trade 5 --max-daily 25 --scale 20 --slippage 100 --confirm-risk --confirm-fee
-```
-
-The helper fetches current pricing, verifies sufficient Base USDC, persists the idempotency key before the network call, stores the returned access token in a mode-600 private state file, and prints only non-secret monitor details.
-
-Do not add `price`, `priceUsd`, `payTo`, `payer`, `network`, `expiresAt`, `billingModel`, usage fields, fee fields, or a client-selected recipient. The server rejects those authority overrides. New-monitor bounds are $5–$10,000 per trade, $5–$50,000 per UTC day, 1–100% scale, and 10–500 bps slippage; the per-trade cap cannot exceed the daily cap.
-
-## 4. Verify activation and operation
+## Check a running monitor
 
 Capture the response privately. Store `accessToken` in encrypted owner-private storage with file mode `600`; never put it in chat or source. Retain `monitorId`, `manageUrl`, target, Bankr wallet, and published billing object. The Bankr API key is encrypted by the hosted Worker and is not returned.
 
-GET `manageUrl` with `Authorization: Bearer <accessToken>`. The new subscription initially reports `billingModel: bankr-usage-minimum` and may be `paused` while usage status is `pending`, `charging`, or `verifying`. HivemindOS first claims the charge, Bankr submits exactly $1 Base USDC, and Blockscout must independently match the token, amount, sender, recipient, and successful transaction. Only `usagePeriod.status: collected` activates the monitor for its 30-day period.
+GET `manageUrl` with `Authorization: Bearer <accessToken>`. The new monitor starts `active` and reports `billingModel: bankr-usage-minimum`. `usagePeriod` is null until the first sale, and `billing.monitoring.state` says where the $1 stands: `free` on Paper, `free-until-first-sale` on a Live monitor that has not sold. After its first verified sale HivemindOS claims the charge, Bankr submits exactly $1 Base USDC, and Blockscout must independently match the token, amount, sender, recipient, and successful transaction before `usagePeriod.status: collected`. While a $1 is due the monitor goes on buying for 24 hours, to `billing.monitoring.buysUntil`. After that it buys nothing until the $1 is paid, and it always sells.
 
-The first target scan establishes a cursor and never copies older trades. A live event under $5 after scale and caps is skipped. A verified trade pays 0.45% of its actual copied notional, a verified sale also pays the profit share it owes, if any, and `amountUsd` is what Bankr sends (a monitor started from 2026-10-04 to 2026-10-20 pays only the profit share, and one started before 2026-10-04 pays 0.5% of actual copied notional instead). `usageCreditAppliedUsd` is non-zero only in a period paid under the earlier credited policy, where remaining credit was used first and `amountUsd` shows only the excess.
+The first target scan establishes a cursor and never copies older trades. A live event under $5 after scale and caps is skipped. A verified buy pays no fee, a verified sale pays the profit share it owes, if any, and `amountUsd` is what Bankr sends (a monitor started before 2026-10-04 pays 0.5% of actual copied notional on each trade instead). `usageCreditAppliedUsd` is non-zero only in a period paid under the earlier credited policy, where remaining credit was used first and `amountUsd` shows only the excess.
 
-Optional paper mode remains available for testing classification, but it uses the same paid usage period and is not a prerequisite for live execution. Copy-trading results are not proof of future profitability.
+Paper is free and is not a prerequisite for live execution. It shows how a trader's trades would be copied. Copy-trading results are not proof of future profitability.
 
-Pausing prevents new periods from renewing while paused. Resuming during an already funded period is immediate. If a known pre-submission failure says the wallet needs funds, fund it and resume to retry safely. Never retry an `uncertain` payment or execution outcome.
+A paused monitor is not charged a new $1. Resuming one whose paid 30 days are over makes the next $1 due, and it buys for 24 hours while that is paid. If the wallet has too little Base USDC for a $1 that is due, fund it: the hosted service tries again by itself. Never retry an `uncertain` payment or execution outcome.

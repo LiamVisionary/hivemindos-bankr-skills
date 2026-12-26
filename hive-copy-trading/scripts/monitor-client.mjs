@@ -1,18 +1,16 @@
 #!/usr/bin/env node
 
-import { randomUUID } from "node:crypto";
 import { chmod, readFile, rename, writeFile } from "node:fs/promises";
 
 const BASE_URL = "https://hivemindos-copy-trading-gateway.hivemindos.workers.dev";
-const KEY_ENV = "HIVEMIND_COPY_TRADING_WALLET_KEY";
 const STATE_PATH = process.env.HIVEMIND_COPY_TRADING_STATE_PATH || ".hive-copy-trading-monitors.json";
 const RISK_ACK = "I understand copy trading can lose money";
 // The agreements, word for word, as hivemind-os src/shared/hive/core/copy-trading-terms.ts holds them (this script
 // ships alone and cannot import it; hivemind-os scripts/test-bankr-copy-trading-skill.mjs fails when they drift).
-// A new monitor confirms the current terms; one going live confirms the terms it started on.
-const FEE_ACK = "I authorize HivemindOS to charge the published $1 monitoring minimum every 30 days, 0.45% of each verified live copied trade, and up to 10% of each new realized profit on verified live copied trades";
-const PROFIT_SHARE_FEE_ACK = "I authorize HivemindOS to charge the published $1 monitoring minimum every 30 days and up to 10% of each new realized profit on verified live copied trades";
-const VOLUME_FEE_ACK = "I authorize HivemindOS to charge the published $1 monitoring minimum every 30 days and the uncapped 0.5% fee on each verified live copied trade";
+// A monitor going live confirms the terms it started on.
+const PROFIT_SHARE_FEE_ACK = "I authorize HivemindOS to charge $1 after this copy's first verified live sale for the next 30 days, then $1 every 30 days while it runs live, and up to 10% of each new realized profit on verified live copied trades";
+const TRADE_FEE_ACK = "I authorize HivemindOS to charge $1 after this copy's first verified live sale for the next 30 days, then $1 every 30 days while it runs live, 0.45% of each verified live copied trade, and up to 10% of each new realized profit on verified live copied trades";
+const VOLUME_FEE_ACK = "I authorize HivemindOS to charge $1 after this copy's first verified live sale for the next 30 days, then $1 every 30 days while it runs live, and the uncapped 0.5% fee on each verified live copied trade";
 const TRADE_FEE_POLICY = "2026-10-21-bankr-profit-share-trade-fee-v5";
 const PROFIT_SHARE_POLICY = "2026-10-04-bankr-profit-share-v4";
 
@@ -22,18 +20,14 @@ const args = parseArgs(rawArgs);
 try {
   if (command === "pricing") {
     print(await request("/v1/pricing"));
-  } else if (command === "verify") {
-    print(await request("/v1/bankr/verify", { method: "POST", body: { apiKey: walletKey() } }));
   } else if (command === "start") {
-    await startMonitor(args);
+    throw new Error("New copies trade from a HivemindOS wallet. Start one at https://hivemindos.app/copytrader or in the HivemindOS app. Monitors already running on a Bankr wallet keep running and are managed here.");
   } else if (["status", "pause", "resume", "paper", "live", "publish", "unpublish", "cancel"].includes(command)) {
     await manageMonitor(command, args);
   } else {
     print({
       usage: [
         "monitor-client.mjs pricing",
-        "monitor-client.mjs verify",
-        "monitor-client.mjs start --target 0x... --confirm-risk --confirm-fee [--max-trade 5 --max-daily 25 --scale 20 --slippage 100]",
         "monitor-client.mjs status [--id ctmon_...]",
         "monitor-client.mjs publish|unpublish [--id ctmon_...]",
         "monitor-client.mjs pause|resume|paper|cancel [--id ctmon_...]",
@@ -44,70 +38,6 @@ try {
 } catch (error) {
   process.stderr.write(`${safeMessage(error)}\n`);
   process.exitCode = 1;
-}
-
-async function startMonitor(options) {
-  const targetWallet = requiredAddress(options.target, "--target");
-  if (options["confirm-risk"] !== true || options["confirm-fee"] !== true) {
-    throw new Error("Starting live requires both --confirm-risk and --confirm-fee after showing current pricing to the user.");
-  }
-  const pricing = await request("/v1/pricing");
-  if (pricing.ok !== true || pricing.commercial?.pricingAuthority !== "server") {
-    throw new Error("Hosted copy-trading pricing is unavailable or not server-authoritative.");
-  }
-  const state = await readState();
-  const activationIdempotencyKey = state.pending[targetWallet]?.activationIdempotencyKey
-    || `ctstart_${randomUUID()}`;
-  state.pending[targetWallet] = { activationIdempotencyKey, createdAt: new Date().toISOString() };
-  await writeState(state);
-  const apiKey = walletKey();
-  const verified = await request("/v1/bankr/verify", { method: "POST", body: { apiKey } });
-  const balance = Number(verified.wallet?.baseUsdcBalance);
-  const minimum = Number(pricing.pricing?.usageMinimumUsd || 1);
-  if (!Number.isFinite(balance) || balance < minimum) {
-    throw new Error(`Fund at least $${minimum.toFixed(2)} Base USDC in the Bankr wallet before activation.`);
-  }
-
-  const payload = await request("/v1/monitors", {
-    method: "POST",
-    body: {
-      activationIdempotencyKey,
-      targetWallet,
-      bankrConnection: { kind: "existing", apiKey },
-      mode: "live",
-      riskAcknowledgement: RISK_ACK,
-      feeAcknowledgement: FEE_ACK,
-      maxTradeUsd: numberArg(options["max-trade"], 5),
-      maxDailyUsd: numberArg(options["max-daily"], 25),
-      scalePercent: numberArg(options.scale, 20),
-      maxSlippageBps: numberArg(options.slippage, 100),
-    },
-  });
-  const monitorId = string(payload.monitorId || payload.subscriptionId);
-  const accessToken = string(payload.accessToken);
-  const manageUrl = string(payload.manageUrl);
-  if (!monitorId || !accessToken || !manageUrl) throw new Error("Monitor activation returned no private management credential.");
-  state.monitors[monitorId] = {
-    id: monitorId,
-    targetWallet,
-    bankrWallet: string(payload.bankrWallet),
-    accessToken,
-    manageUrl,
-    billing: payload.billing,
-    createdAt: new Date().toISOString(),
-  };
-  delete state.pending[targetWallet];
-  await writeState(state);
-  print({
-    ok: true,
-    monitorId,
-    targetWallet,
-    bankrWallet: string(payload.bankrWallet),
-    manageUrl,
-    billing: payload.billing,
-    mode: "live",
-    note: "The access token was stored privately and was not printed. Live activation follows independent verification of the $1 Base USDC usage payment.",
-  });
 }
 
 async function manageMonitor(commandName, options) {
@@ -162,7 +92,7 @@ async function manageMonitor(commandName, options) {
 function monitorAgreement(current) {
   const subscription = current && typeof current === "object" && current.subscription && typeof current.subscription === "object" ? current.subscription : current;
   const version = subscription && subscription.billing && typeof subscription.billing.feePolicyVersion === "string" ? subscription.billing.feePolicyVersion : "";
-  if (version === TRADE_FEE_POLICY) return FEE_ACK;
+  if (version === TRADE_FEE_POLICY) return TRADE_FEE_ACK;
   if (!version || version === PROFIT_SHARE_POLICY) return PROFIT_SHARE_FEE_ACK;
   return VOLUME_FEE_ACK;
 }
@@ -222,14 +152,6 @@ function selectMonitor(state, requestedId) {
   throw new Error("More than one monitor is stored; pass --id ctmon_....");
 }
 
-function walletKey() {
-  const key = string(process.env[KEY_ENV]);
-  if (!/^bk_usr_[A-Za-z0-9]{8}_[A-Za-z0-9_-]{24,128}$/.test(key)) {
-    throw new Error(`Set ${KEY_ENV} in Bankr secure environment variables to a dedicated Wallet API key.`);
-  }
-  return key;
-}
-
 function parseArgs(values) {
   const parsed = {};
   for (let index = 0; index < values.length; index += 1) {
@@ -240,18 +162,6 @@ function parseArgs(values) {
     else parsed[name] = values[++index];
   }
   return parsed;
-}
-
-function requiredAddress(value, label) {
-  const address = string(value).toLowerCase();
-  if (!/^0x[0-9a-f]{40}$/.test(address)) throw new Error(`${label} must be a complete Base wallet address.`);
-  return address;
-}
-
-function numberArg(value, fallback) {
-  const number = value === undefined ? fallback : Number(value);
-  if (!Number.isFinite(number)) throw new Error("A numeric risk limit is invalid.");
-  return number;
 }
 
 function object(value) {
